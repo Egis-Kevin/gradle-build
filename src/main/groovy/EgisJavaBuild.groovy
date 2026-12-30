@@ -1,6 +1,7 @@
 import com.amazonaws.auth.DefaultAWSCredentialsProviderChain
 import com.amazonaws.services.s3.AmazonS3
 import com.amazonaws.services.s3.AmazonS3Client
+import com.amazonaws.services.s3.model.GetObjectRequest
 import com.amazonaws.services.s3.model.ObjectMetadata
 import com.amazonaws.services.s3.model.PutObjectRequest
 import groovy.json.JsonSlurper
@@ -30,6 +31,9 @@ class EgisJavaBuild implements Plugin<Project> {
     def quick
     def buildNo
     def log = new Logger()
+
+    @Lazy
+    AmazonS3 s3Client = new AmazonS3Client(new DefaultAWSCredentialsProviderChain())
 
     class Logger {
          def info(msg) {
@@ -462,16 +466,9 @@ class EgisJavaBuild implements Plugin<Project> {
         }
     }
 
-    def download(String url, File file) {
+    def download(String key, File file) {
         println "Downloading $file.name"
-        new URL(url).openConnection().with { conn ->
-            file.withOutputStream { out ->
-                conn.inputStream.with { inp ->
-                    out << inp
-                    inp.close()
-                }
-            }
-        }
+        s3Client.getObject(new GetObjectRequest(project.libBucket, key), file)
 
         if (file.name.endsWith(".zip")) {
             println "Unzipping $file.name"
@@ -479,16 +476,9 @@ class EgisJavaBuild implements Plugin<Project> {
         }
     }
 
-    def getUrl(String url) {
-        println "Retrieving $url"
-        def out = new ByteArrayOutputStream()
-        new URL(url).openConnection().with { conn ->
-                conn.inputStream.with { inp ->
-                    out << inp
-                    inp.close()
-                }
-        }
-        return new String(out.toByteArray())
+    String readObject(String key) {
+        println "Retrieving $key"
+        return s3Client.getObjectAsString(project.libBucket, key)
     }
 
     def md5(File file) {
@@ -530,8 +520,7 @@ class EgisJavaBuild implements Plugin<Project> {
 
     def getLatest(String dep) {
         try {
-            String url = "https://s3.amazonaws.com/${this.project.libBucket}/libs/${dep}.latest"
-            return getUrl(url)
+            return readObject("libs/${dep}.latest")
             } catch (e) {
                 return null
             }
@@ -539,8 +528,7 @@ class EgisJavaBuild implements Plugin<Project> {
 
     def getMD5(String dep) {
          try {
-            String url = "https://s3.amazonaws.com/${this.project.libBucket}/libs/${dep}.md5"
-            return getUrl(url)
+            return readObject("libs/${dep}.md5")
          } catch (e) {
              return null
          }
@@ -556,7 +544,7 @@ class EgisJavaBuild implements Plugin<Project> {
 
             dep = dep.split("\r").join("")
             def name = dep.split(" ")[0]
-            String url = "https://s3.amazonaws.com/${this.project.libBucket}/libs/$name"
+            String key = "libs/$name"
 
             def _md5
             if (dep.split(" ").length == 2) {
@@ -581,7 +569,7 @@ class EgisJavaBuild implements Plugin<Project> {
                     out.close()
 
                 } else {
-                    download(url, child)
+                    download(key, child)
                 }
 
                 _files.addAll(downloadDependencies(child.text.split("\n"), root, name))
@@ -590,11 +578,11 @@ class EgisJavaBuild implements Plugin<Project> {
 
             File file = new File(root.parentFile, name)
             if (!file.exists()) {
-                download(url, file)
+                download(key, file)
 
             } else if (_md5 != null && !_md5.equals(md5(file))) {
                 println "$name corrupted, expected $_md5 got ${md5(file)}"
-                download(url, file)
+                download(key, file)
             }
             _files.add(file)
         }
